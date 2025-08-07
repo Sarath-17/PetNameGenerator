@@ -1,0 +1,159 @@
+from openai import OpenAI
+import random
+
+# Replace with your actual A4F API key and a working free-tier model
+a4f_api_key = "ddc-a4f-97683beb5bc640579ffbe4d614551696"
+a4f_base_url = "https://api.a4f.co/v1"
+
+# Common free-tier models to try (in order of preference)
+available_models = [
+    "gpt-3.5-turbo",
+    "gpt-3.5-turbo-1106",
+    "provider-1/gpt-3.5-turbo",
+    "openai/gpt-3.5-turbo",
+    "text-davinci-003"
+]
+
+client = OpenAI(
+    api_key=a4f_api_key,
+    base_url=a4f_base_url,
+)
+
+def test_model_availability(model_name):
+    """Test if a model is available on the current plan"""
+    try:
+        completion = client.chat.completions.create(
+            model=model_name,
+            messages=[{"role": "user", "content": "Hi"}],
+            max_tokens=1,
+            temperature=0.1
+        )
+        return True
+    except Exception as e:
+        if "not available" in str(e) or "model_access_denied" in str(e):
+            return False
+        # If it's a different error, the model might still be available
+        return True
+
+def find_working_model():
+    """Find the first working model from the available list"""
+    print("🔍 Testing available models...")
+    for model in available_models:
+        print(f"   Testing {model}...", end="")
+        if test_model_availability(model):
+            print(" ✅ Available")
+            return model
+        else:
+            print(" ❌ Not available")
+    return None
+
+def generate_pet_names_offline(pet_type, traits, count=5):
+    """Fallback function to generate names without API"""
+    pet_type = pet_type.lower()
+    traits_list = [trait.strip().lower() for trait in traits.split(',')]
+    
+    # Name pools based on pet type and traits
+    name_pools = {
+        'dog': {
+            'playful': ['Buddy', 'Max', 'Bella', 'Charlie', 'Luna', 'Cooper', 'Daisy', 'Rocky'],
+            'shy': ['Whisper', 'Shadow', 'Gentle', 'Quiet', 'Misty', 'Timid', 'Soft', 'Hush'],
+            'fluffy': ['Fluffy', 'Cloud', 'Cotton', 'Puff', 'Fuzzy', 'Snowball', 'Marshmallow', 'Nimbus'],
+            'energetic': ['Dash', 'Zoom', 'Bolt', 'Flash', 'Turbo', 'Speedy', 'Rocket', 'Zippy'],
+            'calm': ['Zen', 'Peace', 'Serenity', 'Calm', 'Sage', 'Buddha', 'Tranquil', 'Mellow']
+        },
+        'cat': {
+            'playful': ['Mittens', 'Felix', 'Whiskers', 'Pounce', 'Ziggy', 'Pixel', 'Bounce', 'Jinx'],
+            'shy': ['Shadow', 'Whisper', 'Ghost', 'Phantom', 'Mystic', 'Shade', 'Stealth', 'Silent'],
+            'fluffy': ['Fluffington', 'Persian', 'Puff', 'Cotton', 'Cloud', 'Velvet', 'Silk', 'Cashmere'],
+            'energetic': ['Zoomie', 'Sprint', 'Dash', 'Pounce', 'Leap', 'Bounce', 'Flash', 'Zip'],
+            'calm': ['Zen', 'Chill', 'Peaceful', 'Serene', 'Mellow', 'Tranquil', 'Easy', 'Laid-back']
+        },
+        'parrot': {
+            'playful': ['Chirpy', 'Polly', 'Squawk', 'Rainbow', 'Chatter', 'Pip', 'Sunny', 'Bright'],
+            'shy': ['Quiet', 'Whisper', 'Soft', 'Gentle', 'Hush', 'Still', 'Calm', 'Peace'],
+            'colorful': ['Rainbow', 'Prism', 'Spectrum', 'Bright', 'Vivid', 'Kaleidoscope', 'Aurora', 'Iris'],
+            'energetic': ['Zippy', 'Flappy', 'Dash', 'Zoom', 'Quick', 'Swift', 'Speedy', 'Rush'],
+            'talkative': ['Chatter', 'Gabby', 'Echo', 'Voice', 'Babble', 'Talk', 'Speak', 'Say']
+        }
+    }
+    
+    # Generic names as fallback
+    generic_names = ['Buddy', 'Max', 'Bella', 'Charlie', 'Luna', 'Oliver', 'Lucy', 'Cooper', 'Daisy', 'Rocky']
+    
+    selected_names = set()
+    
+    # Try to match pet type and traits
+    if pet_type in name_pools:
+        for trait in traits_list:
+            if trait in name_pools[pet_type]:
+                selected_names.update(name_pools[pet_type][trait][:count])
+    
+    # Fill remaining slots with generic names if needed
+    while len(selected_names) < count:
+        selected_names.add(random.choice(generic_names))
+        if len(selected_names) >= len(generic_names) + sum(len(traits) for traits in name_pools.get(pet_type, {}).values()):
+            break
+    
+    return list(selected_names)[:count]
+
+def generate_pet_names(pet_type, traits, count=5, model_name=None):
+    """Generate pet names using API or fallback to offline method"""
+    if not model_name:
+        model_name = find_working_model()
+    
+    if not model_name:
+        print("⚠️  No API models available, using offline name generation...")
+        names = generate_pet_names_offline(pet_type, traits, count)
+        return "Here are some great name suggestions:\n" + "\n".join([f"{i+1}. {name}" for i, name in enumerate(names)])
+    
+    prompt = (
+        f"Suggest {count} unique and creative names for a pet.\n"
+        f"Pet type: {pet_type}\n"
+        f"Traits/personality: {traits}\n"
+        f"Names should be short, memorable, and suitable for calling out loud.\n"
+        f"Format the response as a numbered list."
+    )
+
+    try:
+        print(f"🤖 Using model: {model_name}")
+        completion = client.chat.completions.create(
+            model=model_name,
+            messages=[
+                {"role": "system", "content": "You are a creative assistant that helps people name their pets. Provide creative, unique, and appropriate pet names."},
+                {"role": "user", "content": prompt}
+            ],
+            temperature=0.9,
+            max_tokens=200,
+        )
+        response = completion.choices[0].message.content.strip()
+        return response
+    except Exception as error:
+        print(f"⚠️  API error: {error}")
+        print("🔄 Falling back to offline name generation...")
+        names = generate_pet_names_offline(pet_type, traits, count)
+        return "Here are some great name suggestions:\n" + "\n".join([f"{i+1}. {name}" for i, name in enumerate(names)])
+
+# ---- User Interaction ----
+if __name__ == "__main__":
+    print("🐶 Welcome to the Pet Name Generator!")
+    print("=" * 40)
+    
+    pet_type = input("Enter the type of pet (e.g., dog, cat, parrot): ").strip()
+    traits = input("Enter traits/personality of your pet (e.g., playful, shy, fluffy): ").strip()
+    count_input = input("How many names do you want to generate? (default = 5): ").strip()
+
+    try:
+        count = int(count_input) if count_input else 5
+        if count <= 0:
+            count = 5
+    except ValueError:
+        count = 5  # fallback if input is not a number
+
+    print(f"\n🎉 Generating {count} names for your {pet_type}...")
+    print("-" * 40)
+    
+    suggestions = generate_pet_names(pet_type, traits, count)
+    print("\n📝 Name Suggestions:")
+    print(suggestions)
+    print("\n" + "=" * 40)
+    print("Thanks for using Pet Name Generator! 🎉")
